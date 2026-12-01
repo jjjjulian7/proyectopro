@@ -3,7 +3,6 @@ import queue
 from tkinter import messagebox
 from . import FuncionBotones as F
 from . import Client_ProyProgV2 as ClienteRed
-from datos import bd
 # Codigo del chat con el asistente IA, la consulta se manda al servidor igual que el carrito
 
 COLOR_MORADO = "#7422A8"
@@ -14,9 +13,9 @@ FUENTE = ("Segoe UI", 10)
 ventana_chat = None                 # vive fuera de la funcion para recordar si el chat ya esta abierto
 cola_respuestas_ia = queue.Queue()  # puente entre el hilo de red y el hilo de tkinter
 
-def procesar_respuesta_ia(ok, respuesta):
+def procesar_respuesta_ia(ok, respuesta, recomendados=None):
     '''Llega desde el hilo que escucha al servidor, solo la deja en la cola (tkinter no se toca desde otro hilo).'''
-    cola_respuestas_ia.put((ok, respuesta))
+    cola_respuestas_ia.put((ok, respuesta, recomendados or []))
 ClienteRed.conectar_interfaz_ia(procesar_respuesta_ia)
 
 def limpiar_texto(texto):
@@ -167,38 +166,32 @@ def abrir_chat():
     boton_enviar.config(command=enviar_pregunta)
     entrada.bind("<Return>", enviar_pregunta)
 
-    def productos_mencionados(texto):
-        '''Busca en el catalogo los productos cuyo nombre aparece en la respuesta de la IA (maximo 5).'''
-        try:
-            catalogo = bd.mostrar_productos()   # columnas: id, nombre, precio, stock, categoria
-        except Exception as e:
-            print(f"[!] No se pudo leer el catalogo para los botones del chat: {e}")
-            return []
-        texto_min = texto.lower()
-        encontrados = [p for p in catalogo if p[1] and p[1].lower() in texto_min]
-        # si un nombre esta dentro de otro mas largo que tambien aparece, se deja solo el largo
-        encontrados = [p for p in encontrados
-                       if not any(p[1] != q[1] and p[1].lower() in q[1].lower() for q in encontrados)]
-        return encontrados[:5]
-
-    def agregar_botones_recomendados(texto):
-        '''Debajo de la respuesta de la IA pone un boton "Agregar al carrito" por cada producto recomendado.'''
-        productos = productos_mencionados(texto)
-        if not productos:
+    def agregar_botones_recomendados(recomendados):
+        '''Debajo de la respuesta de la IA pone un boton "Agregar al carrito" por cada producto recomendado del servidor.'''
+        if not recomendados:
             return
         fila = tk.Frame(frame_interior, bg=COLOR_FONDO)
         fila.pack(fill="x", padx=10, pady=(0, 6))
         tk.Label(fila, text="Productos recomendados:", bg=COLOR_FONDO, fg="#555555",
                  font=("Segoe UI", 9)).pack(anchor="w")
-        for id_p, nombre_p, precio_p, stock_p, categoria_p in [p[:5] for p in productos]:
-            boton = tk.Button(fila, text=f"Agregar al carrito: {nombre_p} (${precio_p})", font=("Arial", 9, "bold"),
+        for prod in list(recomendados[:5]):
+            id_p = prod["id"]
+            nombre_p = prod["nombre"]
+            precio_p = prod["precio"]
+            stock_p = prod["stock"]
+            boton = tk.Button(fila, text=f"Agregar al carrito: {nombre_p} (${precio_p:,.0f})", font=("Arial", 9, "bold"),
                               bg=COLOR_MORADO, fg="white", relief="flat", cursor="hand2", padx=10, pady=4, anchor="w")
             if not isinstance(stock_p, int) or stock_p <= 0:
                 boton.config(text=f"{nombre_p}: agotado", state="disabled", bg="#bdbdbd")
             else:
-                def agregar(b=boton, i=id_p, n=nombre_p, pr=precio_p, c=categoria_p, st=stock_p):
-                    if F.agregar_al_carrito_validado(i, n, pr, c, st, 1):
+                def agregar(b=boton, i=id_p, n=nombre_p, lista=recomendados):
+                    if not F.validar_sesion():
+                        return
+                    if F.carrito.agregar_recomendado(i, lista, F.usuario_actual):
                         b.config(text=f"✓ {n} agregado al carrito", state="disabled", bg="#2a8c4a")
+                    else:
+                        messagebox.showwarning("No disponible", f"'{n}' ya está en tu carrito o no tiene stock.", parent=v)
+                        b.config(state="disabled", bg="#bdbdbd")
                 boton.config(command=agregar)
             boton.pack(anchor="w", pady=2)
         bajar()
@@ -207,15 +200,15 @@ def abrir_chat():
         # revisa cada 200ms si llego una respuesta del servidor (mismo metodo que la lista de deseos)
         try:
             while True:
-                ok, respuesta = cola_respuestas_ia.get_nowait()
+                ok, respuesta, recomendados = cola_respuestas_ia.get_nowait()
                 if not estado["esperando"]:
                     continue   # llego tarde, ya se habia mostrado el error de tiempo
                 terminar_espera()
                 if ok:
                     agregar_mensaje(limpiar_texto(respuesta), "ia")
-                    agregar_botones_recomendados(respuesta)
                 else:
                     agregar_mensaje(respuesta or "No se pudo obtener respuesta del asistente.", "error")
+                agregar_botones_recomendados(recomendados)
         except queue.Empty:
             pass
         if v.winfo_exists():

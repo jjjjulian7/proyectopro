@@ -58,6 +58,8 @@ def abrir_carrito(carrito, event=None):
         if ventana.tiempo_restante <= 0:
             expirar_carrito()
         else:
+            if ventana.tiempo_restante == 60 and carrito.items:
+                messagebox.showwarning("Carrito por expirar", "Queda 1 minuto antes de que expire tu carrito.", parent=ventana)
             ventana.tiempo_restante -= 1
             ventana.timer = ventana.after(1000, descontar_tiempo)
     

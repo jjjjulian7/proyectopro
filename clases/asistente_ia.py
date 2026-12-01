@@ -161,11 +161,7 @@ class AsistenteIA:
 
         body_json = json.dumps(body)
 
-        try:
-            import certifi
-            contexto = ssl.create_default_context(cafile=certifi.where())
-        except ImportError:
-            contexto = ssl.create_default_context()
+        contexto = ssl.create_default_context()
 
         for intento, modelo_actual in enumerate(MODELOS_DISPONIBLES):
             path = f"/v1beta/models/{modelo_actual}:generateContent?key={API_KEY}"
