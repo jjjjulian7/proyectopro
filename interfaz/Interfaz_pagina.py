@@ -52,7 +52,7 @@ def ejecutar():
     
     # Icono Carrito (CORREGIDO: Padre es frame_derecho)
     img_carrito = gestor_imagenes.cargar_foto("carrito_icono")
-    lbl_carrito = tk.Label(frame_derecho, image=img_carrito, background="#7422A8")
+    lbl_carrito = tk.Label(frame_derecho, image=img_carrito, background="#7422A8", cursor="hand2")
     lbl_carrito.image = img_carrito
     lbl_carrito.grid(row=0, column=2, padx=10)
     lbl_carrito.bind("<Button-1>", lambda event: abrir_carrito.abrir_carrito(F.carrito))
@@ -149,6 +149,11 @@ def ejecutar():
     
     categorias_labels = [Mouse, Monitores, teclados, Ram ,procesadores]
 
+    #hover de las categorias, solo cambia el fondo para no pisar el morado de la seleccionada
+    for label in categorias_labels:
+        label.bind("<Enter>", lambda event, l=label: l.config(bg="#e9dff3"))
+        label.bind("<Leave>", lambda event, l=label: l.config(bg="#dddddd"))
+
 
     def filtrar_por_categoria(categoria, label_seleccionado):
         nonlocal productos_buscados
@@ -226,6 +231,26 @@ def ejecutar():
 
     canvas.bind("<Configure>", ajustar_ancho)
 
+    #rueda del mouse, se enlaza a cada widget de la grilla para no chocar con la del chat
+    def rueda(event):
+        if event.num == 4:
+            canvas.yview_scroll(-1, "units")
+        elif event.num == 5:
+            canvas.yview_scroll(1, "units")
+        elif event.delta:
+            pasos = max(1, abs(event.delta) // 120)
+            canvas.yview_scroll(-pasos if event.delta > 0 else pasos, "units")
+
+    def enlazar_rueda(widget):
+        widget.bind("<MouseWheel>", rueda, add="+")
+        widget.bind("<Button-4>", rueda, add="+") #linux
+        widget.bind("<Button-5>", rueda, add="+")
+        for hijo in widget.winfo_children():
+            enlazar_rueda(hijo)
+
+    enlazar_rueda(canvas)
+    enlazar_rueda(frame_interior)
+
 #frame donde se iran guardando los productos
 
     productos_buscados = None
@@ -275,6 +300,7 @@ def ejecutar():
                 id_producto=id_producto
             )
             frameProducto.grid(row=fila, column=columna, padx=10, pady=10, sticky="nsew")
+            enlazar_rueda(frameProducto)
 
     def buscar_enter(event):
         nonlocal productos_buscados#se modifica la variable que esta afuera  de buscar_enter
