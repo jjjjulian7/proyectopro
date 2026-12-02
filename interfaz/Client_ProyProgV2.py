@@ -3,7 +3,7 @@ import json
 import threading
 import time
 from tkinter import messagebox
-HOST = "192.168.1.112"
+HOST = "127.0.0.1"
 PORT = 65433
 
 conexion=None

@@ -12,7 +12,7 @@ from clases.ListaDeseos import ListaDeseos, Suscripcion, Notificacion
 from clases.asistente_ia import AsistenteIA
 
 asistente_ia = AsistenteIA()
-HOST = '192.168.1.112'
+HOST = '127.0.0.1'
 PORT = 65433
 
 

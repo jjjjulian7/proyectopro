@@ -20,8 +20,17 @@ try:
 except:
     pass
 
+if not API_KEY:
+    API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+
 MODELO = "gemini-3.8-flash"
-MODELOS_DISPONIBLES = ("gemini-3.8-flash", "gemini-3.6-flash")
+MODELOS_DISPONIBLES = (
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-4-hydrogen",
+)
 HOST = "generativelanguage.googleapis.com"
 PATH = f"/v1beta/models/{MODELO}:generateContent?key={API_KEY}"
 
@@ -140,11 +149,9 @@ class AsistenteIA:
             f"Eres el asistente virtual de la tienda online Maulencitos Market (tienda de tecnología y computación). {regla_saludo} "
             "Responde ÚNICAMENTE sobre productos, precios, stock y compras de esta tienda usando solo el catálogo y carrito entregados, sin inventar productos ni precios. "
             "Si el cliente hace una pregunta fuera de tema o sobre cosas que no vendemos (por ejemplo comida como un kilo de pollo, chistes, tareas o productos inexistentes), indícale amablemente que solo puedes ayudarlo con los productos tecnológicos de Maulencitos Market y sugiérele alternativas disponibles del catálogo. "
-            "Responde de forma clara y específica para resolver la pregunta del cliente. "
-            "Cuando recomiendes un producto, escribe su nombre exacto tal como aparece en el catálogo. "
-            "Revisa el carrito del cliente: si está vacío, concéntrate solo en responder su pregunta. "
-            "Si el carrito tiene productos y se relacionan con la pregunta, conecta tu recomendación con lo que ya lleva (por ejemplo: 'Veo que ya tienes X, te recomiendo complementarlo con Y'); "
-            "si no tienen relación directa, agrega al final una recomendación breve de un producto del catálogo que complemente su carrito. "
+            "Concéntrate PRIMERO en responder de forma clara y específica la pregunta del cliente; nunca empieces hablando de su carrito. "
+            "Cuando recomiendes un producto, escribe su nombre exacto tal como aparece en el catálogo y explica brevemente por qué se lo recomiendas (su utilidad, ventajas, precio o stock disponible). "
+            "Solo AL FINAL de tu respuesta, si el carrito del cliente no está vacío (y sin repetirlo en cada mensaje si ya lo comentaste recién), haz un comentario corto sobre algún producto que ya lleva en su carrito y qué del catálogo podría complementarlo. "
             "Termina siempre con una pregunta abierta corta sobre la tienda para que el cliente pueda seguir la conversación.\n\n"
             f"{catalogo}\n{carrito}\n{historial}\nPregunta del cliente: {pregunta}"
         )
@@ -166,15 +173,15 @@ class AsistenteIA:
         for intento, modelo_actual in enumerate(MODELOS_DISPONIBLES):
             path = f"/v1beta/models/{modelo_actual}:generateContent?key={API_KEY}"
             try:
-                conn = http.client.HTTPSConnection(self.host, timeout=20, context=contexto)
+                conn = http.client.HTTPSConnection(self.host, timeout=11, context=contexto)
                 conn.request("POST", path, body=body_json, headers=self.headers)
                 response = conn.getresponse()
                 data = response.read().decode("utf-8")
                 conn.close()
             except Exception as e:
                 print(f"Error de conexion ({modelo_actual}):", e)
-                if intento == 0:
-                    time.sleep(1)
+                if intento < len(MODELOS_DISPONIBLES) - 1:
+                    time.sleep(0.5)
                 continue
 
             if response.status == 200:
@@ -192,24 +199,11 @@ class AsistenteIA:
                 print(data)
                 if response.status in (400, 403):
                     break
-                if intento == 0:
-                    time.sleep(1)
+                if intento < len(MODELOS_DISPONIBLES) - 1:
+                    time.sleep(0.5)
 
         mensaje_respaldo, recomendados = self.respaldo_destacados(ids_carrito)
         return False, mensaje_respaldo, recomendados
 
     def limpiar_historial(self):
         self.historial.clear()
-
-# codigo temporal para correr la ia en la consola y hacer las pruebas
-if __name__ == "__main__":
-    asistente = AsistenteIA()
-    while True:
-        pregunta = input("\nCliente: ")
-        if pregunta.lower() == "salir":
-            asistente.limpiar_historial()
-            break
-        ok, respuesta, recomendados = asistente.consultar(pregunta)
-        print(f"\nAsistente:\n{respuesta}")
-        if recomendados:
-            print("\nProductos detectados para agregar al carrito:", recomendados)
