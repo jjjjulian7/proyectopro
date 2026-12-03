@@ -12,6 +12,7 @@ from . import Interfaz_pagina
 from . import ventana_admin
 from . import interfaz
 from . import abrir_carrito
+from . import ventana_mis_pedidos
 from . import Client_ProyProgV2 as ClienteRed
 import Server_ProgProyV2 as ServidorRed
 import threading
@@ -503,7 +504,7 @@ def lista_deseos(ventana):
         y=96,
         anchor="ne",
         width=250,
-        height=220)
+        height=260)
     def crear_linea(contenedor,fila):
         linea = tk.Frame(
         contenedor,
@@ -529,6 +530,9 @@ def lista_deseos(ventana):
     Notificacion.grid(row=4,column=0)
     crear_linea(lista,5)
     iniciar_sesion.grid(row=6,column=0)
+    crear_linea(lista,7)
+    MisPedidos=tk.Label(lista,text="Mis Pedidos",font=("Arial", 12, "bold"),cursor="hand2")
+    MisPedidos.grid(row=8,column=0)
 
     # al elegir una opcion el menu se cierra y despues se abre la ventana correspondiente
     def elegir(accion):
@@ -539,6 +543,7 @@ def lista_deseos(ventana):
     ListaDeseos.bind("<Button-1>",lambda event:elegir(LD))
     Suscripcion.bind("<Button-1>",lambda event:elegir(Suscripciones))
     Notificacion.bind("<Button-1>",lambda event:elegir(Notificaciones))
+    MisPedidos.bind("<Button-1>",lambda event:elegir(mis_pedidos))
 
 
 
@@ -771,3 +776,10 @@ def Suscripciones():
 
 def Notificaciones():
     abrir_ventana_lista("notificaciones")
+
+def mis_pedidos():
+    # igual que las otras opciones del menu de cuenta: hay que haber iniciado sesion
+    if not hay_usuario_autenticado():
+        messagebox.showwarning("Inicio de sesión requerido", "Debes iniciar sesión para ver tus pedidos.")
+        return
+    ventana_mis_pedidos.abrir(usuario_actual)   # los pedidos se guardan con el nombre del usuario como cliente
