@@ -1,10 +1,9 @@
-import sqlite3
+import queue
 import tkinter as tk
 from tkinter import ttk
 from datetime import datetime
 
-from datos import bd_pedidos
-from datos import bd_ventas
+from . import Client_ProyProgV2 as ClienteRed
 from clases.pedido import EstadoPedido, FlujoPedido, formatear_historial, tiempo_transcurrido
 
 COLOR_MORADO = "#7422A8"
@@ -12,19 +11,31 @@ COLOR_GRIS = "#777777"
 COLOR_VERDE = "#1a7f37"
 COLOR_ROJO = "#e8283c"
 COLOR_LINEA = "#d0d0d0"
+MODALIDAD_RETIRO = "Retiro en tienda"
 INTERVALO_MS = 3000          # cada cuanto se revisa si el admin cambio el estado de algun pedido
 
 ventana_pedidos = None       # la ventana vive fuera de la funcion para no abrir dos iguales
 _estado = {}                 # widgets y datos de la ventana abierta
+cola_pedidos = queue.Queue() # puente entre el hilo de red y el hilo de tkinter
+
+
+def _recibir_pedidos(dato):
+    cola_pedidos.put(dato)
+
+
+ClienteRed.conectar_interfaz_pedidos(_recibir_pedidos)
+
 
 def _clp(valor):
     return f"${valor:,.0f}".replace(",", ".") if valor is not None else "-"
+
 
 def _formatear_fecha(fecha_iso):
     try:
         return datetime.fromisoformat(fecha_iso).strftime("%d-%m-%Y %H:%M")
     except (ValueError, TypeError):
         return str(fecha_iso)
+
 
 def _color_estado(estado):
     if estado == EstadoPedido.CANCELADO:
@@ -33,17 +44,6 @@ def _color_estado(estado):
         return COLOR_VERDE
     return COLOR_MORADO
 
-def _totales_por_venta():
-    """{id_venta: total} tomado de las ventas registradas."""
-    return {venta_id: total for venta_id, _fecha, _cliente, total in bd_ventas.listar_ventas()}
-
-def _leer_pedidos(usuario):
-    """Pedidos del cliente, del mas reciente al mas antiguo, con su total."""
-    totales = _totales_por_venta()
-    pedidos = []
-    for numero, venta_id, _cliente, estado, fecha in bd_pedidos.listar_por_cliente(usuario):
-        pedidos.append((numero, venta_id, estado, fecha, totales.get(venta_id)))
-    return pedidos
 
 def _dibujar_pasos(canvas, estado):
     """Linea de avance de 4 pasos (Pendiente -> Entregado). Un pedido cancelado muestra un aviso."""
@@ -57,7 +57,7 @@ def _dibujar_pasos(canvas, estado):
     posicion = pasos.index(estado) if estado in pasos else 0
     margen = 50
     separacion = (ancho - 2 * margen) / (len(pasos) - 1)
-    for i, paso in enumerate(pasos):
+    for i, _paso in enumerate(pasos):
         x = margen + i * separacion
         if i > 0:
             color_linea = COLOR_MORADO if i <= posicion else COLOR_LINEA
@@ -70,13 +70,14 @@ def _dibujar_pasos(canvas, estado):
         canvas.create_text(x, 47, text=paso, fill="black" if i == posicion else COLOR_GRIS,
                            font=("Segoe UI", 8, "bold" if i == posicion else "normal"))
 
-def _texto_detalle(numero, venta_id):
+
+def _texto_detalle(pedido):
     """Entrega, productos e historial del pedido, en el mismo formato que usa el admin."""
     lineas = []
-    despacho = bd_ventas.obtener_despacho(venta_id) or {}
-    modalidad = despacho.get("modalidad") or bd_ventas.MODALIDAD_RETIRO
+    despacho = pedido.get("despacho") or {}
+    modalidad = despacho.get("modalidad") or MODALIDAD_RETIRO
     lineas.append(f"Entrega: {modalidad}")
-    if modalidad != bd_ventas.MODALIDAD_RETIRO:
+    if modalidad != MODALIDAD_RETIRO:
         destino = ", ".join(x for x in (despacho.get("direccion"), despacho.get("comuna"),
                                         despacho.get("region")) if x)
         if destino:
@@ -85,22 +86,24 @@ def _texto_detalle(numero, venta_id):
             lineas.append(f"Entrega estimada: {despacho['fecha_entrega']}")
     lineas.append("")
     lineas.append("Productos:")
-    items = bd_ventas.items_de_venta(venta_id)
+    items = pedido.get("items") or []
     if not items:
         lineas.append("  (sin detalle)")
-    for _id_producto, nombre, cantidad, precio, subtotal in items:
-        lineas.append(f"  {cantidad} x {nombre}  -  {_clp(subtotal)}")
+    for item in items:
+        lineas.append(f"  {item['cantidad']} x {item['nombre']}  -  {_clp(item['subtotal'])}")
     lineas.append("")
     lineas.append("Historial:")
-    lineas.append(formatear_historial(bd_pedidos.obtener_historial(numero)))
+    lineas.append(formatear_historial(pedido.get("historial") or []))
     return "\n".join(lineas)
+
 
 def _mostrar_detalle(numero):
     """Rellena el panel de abajo con el pedido seleccionado."""
-    fila = bd_pedidos.obtener_pedido(numero)
-    if fila is None:
+    pedido = _estado.get("datos", {}).get(numero)
+    if pedido is None:
         return
-    _numero, venta_id, _cliente, estado, fecha = fila
+    estado = pedido["estado"]
+    fecha = pedido["fecha"]
     _estado["titulo"].config(text=f"Pedido N°{numero}")
     _estado["estado"].config(text=f"{estado}  {FlujoPedido.progreso(estado)}%", fg=_color_estado(estado))
     _dibujar_pasos(_estado["pasos"], estado)
@@ -108,8 +111,9 @@ def _mostrar_detalle(numero):
     texto = _estado["texto"]
     texto.config(state="normal")
     texto.delete("1.0", "end")
-    texto.insert("1.0", _texto_detalle(numero, venta_id))
+    texto.insert("1.0", _texto_detalle(pedido))
     texto.config(state="disabled")
+
 
 def _limpiar_detalle():
     _estado["titulo"].config(text="")
@@ -126,24 +130,23 @@ def _numero_seleccionado():
     return int(seleccion[0]) if seleccion else None
 
 
-def refrescar(forzar=True):
-    """Vuelve a leer los pedidos del cliente. Con forzar=False solo redibuja si algo cambio."""
+def _renderizar(pedidos, forzar=False):
+    """Dibuja la tabla de pedidos recibida desde el servidor."""
     if not _ventana_abierta():
         return
-    try:
-        pedidos = _leer_pedidos(_estado["usuario"])
-        historiales = {p[0]: bd_pedidos.obtener_historial(p[0]) for p in pedidos}
-    except sqlite3.Error:
+    if not forzar and pedidos == _estado.get("ultimo"):
         return
-    contenido = (pedidos, historiales)
-    if not forzar and contenido == _estado.get("ultimo"):
-        return
-    _estado["ultimo"] = contenido
+    _estado["ultimo"] = pedidos
+    _estado["datos"] = {p["numero"]: p for p in pedidos}
 
     tabla = _estado["tabla"]
     seleccionado = _numero_seleccionado()
     tabla.delete(*tabla.get_children())
-    for i, (numero, _venta_id, estado, fecha, total) in enumerate(pedidos):
+    for i, pedido in enumerate(pedidos):
+        numero = pedido["numero"]
+        estado = pedido["estado"]
+        fecha = pedido["fecha"]
+        total = pedido.get("total")
         etiquetas = ["par" if i % 2 == 0 else "impar"]
         if estado == EstadoPedido.CANCELADO:
             etiquetas.append("cancelado")
@@ -153,7 +156,7 @@ def refrescar(forzar=True):
                      values=(f"N°{numero}", _formatear_fecha(fecha), estado, _clp(total)),
                      tags=tuple(etiquetas))
 
-    en_curso = sum(1 for p in pedidos if not FlujoPedido.es_final(p[2]))
+    en_curso = sum(1 for p in pedidos if not FlujoPedido.es_final(p["estado"]))
     _estado["resumen"].config(text=f"{len(pedidos)} pedido(s)  |  En curso: {en_curso}" if pedidos else "")
     _estado["vacio"].config(text="" if pedidos else "Todavía no has realizado pedidos.")
 
@@ -161,12 +164,48 @@ def refrescar(forzar=True):
         _limpiar_detalle()
         return
     # se mantiene el pedido que el cliente estaba mirando; si no hay ninguno se muestra el mas reciente
-    elegido = str(seleccionado) if seleccionado is not None and tabla.exists(str(seleccionado)) else str(pedidos[0][0])
+    elegido = str(seleccionado) if seleccionado is not None and tabla.exists(str(seleccionado)) else str(pedidos[0]["numero"])
     tabla.selection_set(elegido)
     _mostrar_detalle(int(elegido))
 
+
+def refrescar(forzar=True):
+    """Solicita al servidor los pedidos del cliente por socket."""
+    if not _ventana_abierta():
+        return
+    if ClienteRed.conexion is None:
+        if forzar and not _estado.get("datos"):
+            _estado["vacio"].config(text="Sin conexión con el servidor.")
+        return
+    if _estado.get("pendiente") and not forzar:
+        return
+    _estado["pendiente"] = True
+    _estado["forzar"] = _estado.get("forzar", False) or forzar
+    try:
+        ClienteRed.dato_envia({'type': 'mis_pedidos', 'cliente': _estado["usuario"]})
+    except OSError:
+        _estado["pendiente"] = False
+
+
 def _ventana_abierta():
     return ventana_pedidos is not None and ventana_pedidos.winfo_exists()
+
+
+def _revisar_cola():
+    try:
+        while True:
+            dato = cola_pedidos.get_nowait()
+            _estado["pendiente"] = False
+            forzar = _estado.pop("forzar", False)
+            if dato.get("ok"):
+                _renderizar(dato.get("pedidos", []), forzar=forzar)
+            elif forzar and _ventana_abierta():
+                _estado["vacio"].config(text=dato.get("mensaje") or "No se pudieron consultar tus pedidos.")
+    except queue.Empty:
+        pass
+    if _ventana_abierta():
+        ventana_pedidos.after(150, _revisar_cola)
+
 
 def _auto_refrescar():
     # el admin cambia estados mientras el cliente tiene la ventana abierta: cada 3 s se revisa si hay cambios
@@ -177,6 +216,7 @@ def _auto_refrescar():
         ventana_pedidos.after(INTERVALO_MS, _auto_refrescar)
     except tk.TclError:
         pass
+
 
 def _aplicar_estilo(widget):
     estilo = ttk.Style(widget)
@@ -189,6 +229,7 @@ def _aplicar_estilo(widget):
     estilo.map("MisPedidos.Treeview", background=[("selected", "#e7f5ff")],
                foreground=[("selected", "black")])
 
+
 def abrir(usuario):
     """Abre (o trae al frente) la ventana de pedidos del usuario que inicio sesion."""
     global ventana_pedidos
@@ -198,6 +239,9 @@ def abrir(usuario):
         refrescar()
         return
 
+    while not cola_pedidos.empty():
+        cola_pedidos.get_nowait()
+
     v = tk.Toplevel()
     ventana_pedidos = v
     v.title("Mis pedidos")
@@ -206,6 +250,8 @@ def abrir(usuario):
     v.configure(bg="white")
     _estado.clear()
     _estado["usuario"] = usuario
+    _estado["datos"] = {}
+    _estado["pendiente"] = False
 
     tk.Label(v, text="Mis pedidos", font=("Arial", 14, "bold"), bg="white").pack(pady=(12, 0))
     _estado["resumen"] = tk.Label(v, text="", bg="white", fg=COLOR_GRIS, font=("Segoe UI", 9))
@@ -269,14 +315,13 @@ def abrir(usuario):
     tabla.bind("<<TreeviewSelect>>", lambda e: _al_seleccionar())
 
     refrescar()
+    v.after(150, _revisar_cola)
     v.after(INTERVALO_MS, _auto_refrescar)
     v.lift()
     v.focus_force()
 
+
 def _al_seleccionar():
     numero = _numero_seleccionado()
     if numero is not None:
-        try:
-            _mostrar_detalle(numero)
-        except sqlite3.Error:
-            pass
+        _mostrar_detalle(numero)

@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from interfaz import Client_ProyProgV2 as ClienteRed
 from tkinter import messagebox
 from clases.Venta import venta 
-from datos import bd_cupones
 from clases.envio import Despacho, TarifaEnvio
 from clases.direccion import Direccion
 
@@ -25,6 +24,8 @@ class Carrito:
         self.region_tienda = "Maule"
         self.evento_envios = threading.Event()
         self.envios_cargados = False
+        self.evento_cupon = threading.Event()
+        self.respuesta_cupon = None
     
     def agregar_producto(self, producto, cantidad,usuario):
         print(f"Usuario : Agregando producto {producto.nombre}, Cantidad: {cantidad}" )
@@ -246,6 +247,23 @@ class Carrito:
             print("Error al eliminar producto: ", mensaje)
             messagebox.showwarning("Error al eliminar producto", mensaje)
 
+    def procesar_respuesta_cupon(self, ok, resultado):
+        self.respuesta_cupon = (ok, resultado)
+        self.evento_cupon.set()
+
+    def validar_cupon_servidor(self, codigo):
+        if ClienteRed.conexion is None:
+            return False, "No hay conexión con el servidor."
+        self.respuesta_cupon = None
+        self.evento_cupon.clear()
+        try:
+            ClienteRed.dato_envia({'type': 'validar_cupon', 'codigo': codigo})
+        except OSError:
+            return False, "No se pudo consultar el cupón en el servidor."
+        if not self.evento_cupon.wait(3):
+            return False, "El servidor no respondió al validar el cupón."
+        return self.respuesta_cupon
+
     def procesar_respuesta_venta(self, ok, mensaje, recibo_id):
         self.respuesta_venta = (ok, mensaje, recibo_id)
         self.evento_venta.set()
@@ -275,7 +293,7 @@ class Carrito:
             return False, "No hay conexión con el servidor", None
         try:
             # se manda tambien el despacho al servidor
-            ClienteRed.dato_envia({'type': 'registrar_venta', 'cliente': cliente, 'fecha': nueva_venta.fecha, 'items': nueva_venta.items, 'total': nueva_venta.total, 'despacho': datos_despacho, 'nombre_u': self.usuario})
+            ClienteRed.dato_envia({'type': 'registrar_venta', 'cliente': cliente, 'fecha': nueva_venta.fecha, 'items': nueva_venta.items, 'total': nueva_venta.total, 'despacho': datos_despacho, 'codigo_cupon': self.codigo_cupon, 'nombre_u': self.usuario})
         except OSError:
             return False, "No se pudo enviar la venta al servidor", None
         if not self.evento_venta.wait(5):
@@ -286,9 +304,6 @@ class Carrito:
         nueva_venta.recibo_id = recibo_id       # lo asigna el servidor al guardar la venta
         ruta = nueva_venta.guardar_json()       # usa recibo_id para el nombre del archivo
 
-        if self.codigo_cupon is not None:
-            bd_cupones.usar_cupon(self.codigo_cupon)
-        
         self.items.clear()  # vacia el carrito.
         self.cupon = 0.0
         self.codigo_cupon = None

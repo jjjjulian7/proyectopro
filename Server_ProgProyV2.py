@@ -8,6 +8,7 @@ from datos import bd_ventas
 from datos import bd_envios
 from datos import bd_pedidos
 from datos import bd_usuarios
+from datos import bd_cupones
 from clases.ListaDeseos import ListaDeseos, Suscripcion, Notificacion
 from clases.asistente_ia import AsistenteIA
 
@@ -178,6 +179,25 @@ def armar_mi_lista(rut):
                                'mensaje':n.mensaje})
     return deseos,suscripciones,notificaciones
 
+def _armar_mis_pedidos(cliente):
+    totales={vid:total for vid,_fecha,_cli,total in bd_ventas.listar_ventas()}
+    pedidos=[]
+    for numero,venta_id,_cli,estado,fecha in bd_pedidos.listar_por_cliente(cliente):
+        despacho=bd_ventas.obtener_despacho(venta_id) or {}
+        items=[{'nombre':nombre,'cantidad':cantidad,'subtotal':subtotal}
+               for _id_producto,nombre,cantidad,_precio,subtotal in bd_ventas.items_de_venta(venta_id)]
+        pedidos.append({
+            'numero':numero,
+            'venta_id':venta_id,
+            'estado':estado,
+            'fecha':fecha,
+            'total':totales.get(venta_id),
+            'despacho':despacho,
+            'items':items,
+            'historial':bd_pedidos.obtener_historial(numero)
+        })
+    return pedidos
+
 #filta por el tipo de mensaje que respondio
 def procesar_solicitud(socket_cliente,mensaje):
     tipo=mensaje.get('type')
@@ -249,6 +269,13 @@ def procesar_solicitud(socket_cliente,mensaje):
         try:
             recibo_id=bd_ventas.insertar_venta(mensaje.get('fecha'),mensaje.get('cliente'),mensaje.get('total'),mensaje.get('items'),mensaje.get('despacho'))
             bd_carrito.marcar_pagado(mensaje.get('nombre_u'))
+            codigo_cupon = mensaje.get('codigo_cupon')
+            if isinstance(codigo_cupon, str) and codigo_cupon.strip():
+                try:
+                    bd_cupones.crear_tabla()
+                    bd_cupones.usar_cupon(codigo_cupon)
+                except sqlite3.Error as e:
+                    print(f"[!] No se pudo actualizar uso del cupón {codigo_cupon}: {e}")
             # cada venta confirmada genera un pedido en estado Pendiente
             try:
                 bd_pedidos.crear_pedido(recibo_id,mensaje.get('cliente'))
@@ -346,6 +373,26 @@ def procesar_solicitud(socket_cliente,mensaje):
             })
         hilo_ia = threading.Thread(target=responder_ia, daemon=True)
         hilo_ia.start()
+    elif tipo=='mis_pedidos':
+        cliente=mensaje.get('cliente')
+        if not isinstance(cliente,str) or not cliente.strip():
+            responder_cliente(socket_cliente,{'type':'mis_pedidos','ok':False,'mensaje':'Datos inválidos','pedidos':[]})
+            return
+        try:
+            pedidos=_armar_mis_pedidos(cliente.strip())
+            responder_cliente(socket_cliente,{'type':'mis_pedidos','ok':True,'pedidos':pedidos})
+        except sqlite3.Error:
+            responder_cliente(socket_cliente,{'type':'mis_pedidos','ok':False,'mensaje':'No se pudieron consultar los pedidos','pedidos':[]})
+    elif tipo=='validar_cupon':
+        codigo=mensaje.get('codigo','')
+        if not isinstance(codigo,str) or not codigo.strip():
+            responder_cliente(socket_cliente,{'type':'validar_cupon','ok':False,'resultado':'Ingresa un código de cupón.'})
+            return
+        try:
+            ok,resultado=bd_cupones.buscar_cupon(codigo)
+            responder_cliente(socket_cliente,{'type':'validar_cupon','ok':ok,'resultado':resultado})
+        except sqlite3.Error:
+            responder_cliente(socket_cliente,{'type':'validar_cupon','ok':False,'resultado':'No se pudo validar el cupón en el servidor.'})
 
 def atender_cliente(socket_cliente, addr):
     print(f"[+] Cliente conectado: {addr}")

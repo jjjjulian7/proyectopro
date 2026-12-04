@@ -4,7 +4,6 @@ from tkinter import ttk
 from types import SimpleNamespace
 
 from . import Client_ProyProgV2 as ClienteRed
-from datos import bd_cupones
 from clases.envio import Despacho
 
 from .validar_tarjeta import abrir_validar_tarjeta
@@ -108,7 +107,7 @@ def abrir_carrito(carrito, event=None):
 
     def aplicar_cupon():
         codigo = ent_cupon.get().strip().upper()
-        ok, resultado = bd_cupones.buscar_cupon(codigo)
+        ok, resultado = carrito.validar_cupon_servidor(codigo)
         if ok:
             carrito.codigo_cupon = resultado["codigo"]
             carrito.tipo_cupon = resultado["tipo"]
@@ -130,6 +129,7 @@ def abrir_carrito(carrito, event=None):
     tk.Button(resumen, text="Aplicar cupón", command=aplicar_cupon, font=FUENTE, bg=COLOR_NARANJA, fg="white", activebackground="#d99a45", activeforeground="white", relief="flat", bd=0, padx=10, pady=5, cursor="hand2").pack(side="left", pady=10)
 
     # conecta el callback y pide las tarifas al servidor antes de armar las regiones
+    ClienteRed.conectar_interfaz_cupon(carrito.procesar_respuesta_cupon)
     ClienteRed.conectar_interfaz_envios(carrito.procesar_respuesta_envios)
     carrito.pedir_tarifas_servidor(esperar=True)
 

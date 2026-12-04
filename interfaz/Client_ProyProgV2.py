@@ -17,6 +17,8 @@ conexion_deseos=None
 conexion_lista=None   
 conexion_ia=None  
 conexion_aviso=None    
+conexion_pedidos=None
+conexion_cupon=None
 identificador=None     
 
 def conectar_interfaz_reserva(conexion):
@@ -64,6 +66,14 @@ def conectar_interfaz_venta(conexion):
 def conectar_interfaz_envios(conexion):
     global conexion_envios
     conexion_envios = conexion
+
+def conectar_interfaz_pedidos(conexion):
+    global conexion_pedidos
+    conexion_pedidos = conexion
+
+def conectar_interfaz_cupon(conexion):
+    global conexion_cupon
+    conexion_cupon = conexion
     
 def conectar():
     
@@ -162,6 +172,12 @@ def recibir(socket_conexion):
                 print("Respuesta recibida del asistente IA:", respuesta)
                 if conexion_ia is not None:
                     conexion_ia(ok, respuesta, recomendados)
+            elif tipo=='mis_pedidos':
+                if conexion_pedidos is not None:
+                    conexion_pedidos(dato)
+            elif tipo=='validar_cupon':
+                if conexion_cupon is not None:
+                    conexion_cupon(dato.get('ok'), dato.get('resultado'))
                 
 
 def dato_envia(dato):
@@ -193,6 +209,7 @@ def dato_envia(dato):
                 'items':dato.get('items'),
                 'total':dato.get('total'),
                 'despacho':dato.get('despacho'),
+                'codigo_cupon':dato.get('codigo_cupon'),
                 'nombre_u':nombre_u})
     elif tipo == 'obtener_envios':
         enviar({'type': 'obtener_envios'})
@@ -210,3 +227,7 @@ def dato_envia(dato):
         enviar({'type': 'quitar_deseo',
                 'rut': dato.get('rut'),
                 'id_producto': dato.get('id_producto')})
+    elif tipo == 'mis_pedidos':
+        enviar({'type': 'mis_pedidos', 'cliente': dato.get('cliente')})
+    elif tipo == 'validar_cupon':
+        enviar({'type': 'validar_cupon', 'codigo': dato.get('codigo')})
